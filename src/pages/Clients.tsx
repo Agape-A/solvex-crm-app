@@ -1142,6 +1142,18 @@ function ImportClientsPanel({
           }
           if (!auto.contactEmail && /(email|e-mail|mail)/.test(low)) auto.contactEmail = h
           if (!auto.contactPhone && /(telefono|tel\.?|phone|cellulare)/.test(low)) auto.contactPhone = h
+          // "Responsabile cliente" (tecnico assegnato): riconosciuta solo se
+          // l'intestazione nomina sia il concetto di "responsabile" sia
+          // "cliente" o "tecnico" insieme — mai "responsabile" da solo, che
+          // altrimenti intercetterebbe per errore una colonna di mansione
+          // referente (es. "Responsabile acquisti", suggerita come esempio
+          // proprio in quel campo). Prima mancava qui: a differenza di tutti
+          // gli altri campi, l'unico modo per compilarla era accorgersi di
+          // mapparla a mano, quindi restava vuota in pratica (richiesta di
+          // Andrea, dic 2026: "mancano i campi: Responsabile cliente").
+          if (!auto.techResponsible && /(respons[a-z]*\s*cliente|respons[a-z]*.*tecnic|tecnic[a-z]*.*respons)/.test(low)) {
+            auto.techResponsible = h
+          }
         }
         setMap(auto)
       }
