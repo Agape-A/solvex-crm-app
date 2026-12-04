@@ -254,7 +254,12 @@ export function Clients() {
         />
       )}
       {showImport && profile && (
-        <ImportClientsPanel profile={profile} onImported={() => { setShowImport(false); loadClients() }} />
+        <ImportClientsPanel
+          profile={profile}
+          techOptions={techOptions}
+          canAssignTechResponsible={canAssignTechResponsible}
+          onImported={() => { setShowImport(false); loadClients() }}
+        />
       )}
 
       <div className="stage-btn-row client-filter-row">
@@ -945,6 +950,7 @@ type TargetField =
   | 'contactRole'
   | 'contactEmail'
   | 'contactPhone'
+  | 'techResponsible'
 
 type ColumnMap = Record<TargetField, string>
 
@@ -958,6 +964,7 @@ const EMPTY_MAP: ColumnMap = {
   contactRole: '',
   contactEmail: '',
   contactPhone: '',
+  techResponsible: '',
 }
 
 const FIELD_LABELS: Record<TargetField, string> = {
@@ -970,6 +977,7 @@ const FIELD_LABELS: Record<TargetField, string> = {
   contactRole: 'Mansione referente',
   contactEmail: 'Email referente',
   contactPhone: 'Telefono referente',
+  techResponsible: 'Responsabile cliente (tecnico, solo dirigente)',
 }
 
 interface ImportedRow {
@@ -983,6 +991,7 @@ interface ImportedRow {
   contact_email: string | null
   contact_phone: string | null
   owner_id: string | null
+  tech_responsible_id: string | null
 }
 
 function guessClientType(raw: string | undefined, fallback: ClientType): ClientType {
@@ -992,6 +1001,18 @@ function guessClientType(raw: string | undefined, fallback: ClientType): ClientT
   if (v.includes('distrib') || v.includes('agent')) return 'distributore'
   if (v.includes('chimic') || v.includes('chemical')) return 'azienda_chimica'
   return fallback
+}
+
+// Il file importato può solo contenere il NOME del tecnico responsabile (non il
+// suo id interno), quindi lo risolviamo cercando una corrispondenza esatta
+// (spazi e maiuscole/minuscole ignorati) tra i tecnici esistenti — stesso elenco
+// usato dal menu a tendina della creazione manuale. Nessuna corrispondenza
+// parziale apposta: evita di assegnare per errore il cliente al tecnico
+// sbagliato in caso di nome simile ma diverso.
+function findTechResponsible(raw: string, options: Profile[]): Profile | undefined {
+  const normalized = raw.trim().toLowerCase()
+  if (!normalized) return undefined
+  return options.find((p) => p.full_name.trim().toLowerCase() === normalized)
 }
 
 function cellToText(value: unknown): string {
@@ -1052,7 +1073,17 @@ async function insertInChunks(rows: ImportedRow[], chunkSize = 300) {
   return written
 }
 
-function ImportClientsPanel({ profile, onImported }: { profile: Profile; onImported: () => void }) {
+function ImportClientsPanel({
+  profile,
+  techOptions,
+  canAssignTechResponsible,
+  onImported,
+}: {
+  profile: Profile
+  techOptions: Profile[]
+  canAssignTechResponsible: boolean
+  onImported: () => void
+}) {
   // Chi importa diventa proprietario dei clienti importati solo se è
   // commerciale (coerente con la RLS: "owner_id = auth.uid() or owner_id is
   // null" — vedi 0038_proprietario_clienti_e_validazione_tecnica.sql); se
@@ -1140,6 +1171,10 @@ function ImportClientsPanel({ profile, onImported }: { profile: Profile; onImpor
       contact_role: map.contactRole ? cellToText(row[map.contactRole]) || null : null,
       contact_email: map.contactEmail ? cellToText(row[map.contactEmail]) || null : null,
       contact_phone: map.contactPhone ? cellToText(row[map.contactPhone]) || null : null,
+      tech_responsible_id:
+        canAssignTechResponsible && map.techResponsible
+          ? findTechResponsible(cellToText(row[map.techResponsible]), techOptions)?.id ?? null
+          : null,
       owner_id: importOwnerId,
     }
   }
@@ -1147,6 +1182,13 @@ function ImportClientsPanel({ profile, onImported }: { profile: Profile; onImpor
   const mappedRows = rawRows.map(mapRow)
   const validRows = mappedRows.filter((r): r is ImportedRow => r !== null)
   const skippedCount = mappedRows.length - validRows.length
+  const techResponsibleUnmatchedCount =
+    canAssignTechResponsible && map.techResponsible
+      ? rawRows.filter((row) => {
+          const raw = cellToText(row[map.techResponsible])
+          return raw.length > 0 && !findTechResponsible(raw, techOptions)
+        }).length
+      : 0
 
   async function handleImport() {
     if (validRows.length === 0) return
@@ -1155,7 +1197,11 @@ function ImportClientsPanel({ profile, onImported }: { profile: Profile; onImpor
       const written = await insertInChunks(validRows)
       alert(
         `Importazione completata: ${written} clienti scritti` +
-          (skippedCount > 0 ? ` (${skippedCount} righe saltate perché senza ragione sociale).` : '.')
+          (skippedCount > 0 ? ` (${skippedCount} righe saltate perché senza ragione sociale)` : '') +
+          (techResponsibleUnmatchedCount > 0
+            ? ` (${techResponsibleUnmatchedCount} righe con un responsabile cliente non riconosciuto, importate senza quel campo: verifica che il nome nel file corrisponda esattamente a quello del tecnico nel CRM)`
+            : '') +
+          '.'
       )
       onImported()
     } catch (err) {
@@ -1190,7 +1236,9 @@ function ImportClientsPanel({ profile, onImported }: { profile: Profile; onImpor
       {headers.length > 0 && (
         <>
           <div className="import-map-grid">
-            {(Object.keys(FIELD_LABELS) as TargetField[]).map((field) => (
+            {(Object.keys(FIELD_LABELS) as TargetField[])
+              .filter((field) => field !== 'techResponsible' || canAssignTechResponsible)
+              .map((field) => (
               <div className="field-row" key={field}>
                 <label className="field-label">{FIELD_LABELS[field]}</label>
                 <select
@@ -1231,7 +1279,10 @@ function ImportClientsPanel({ profile, onImported }: { profile: Profile; onImpor
             <>
               <p className="muted">
                 Anteprima ({validRows.length} clienti pronti da importare
-                {skippedCount > 0 ? `, ${skippedCount} righe saltate perché senza ragione sociale` : ''}) — prime 5:
+                {skippedCount > 0 ? `, ${skippedCount} righe saltate perché senza ragione sociale` : ''}
+                {techResponsibleUnmatchedCount > 0
+                  ? `, ${techResponsibleUnmatchedCount} con responsabile cliente non riconosciuto`
+                  : ''}) — prime 5:
               </p>
               <div className="import-preview">
                 {validRows.slice(0, 5).map((r, i) => (
@@ -1241,6 +1292,10 @@ function ImportClientsPanel({ profile, onImported }: { profile: Profile; onImpor
                       {CLIENT_TYPE_LABELS[r.client_type]} · {r.country}
                       {r.sector ? ' · ' + r.sector : ''}
                       {r.contact_name ? ' · ' + r.contact_name : ''}
+                      {r.tech_responsible_id
+                        ? ' · Responsabile: ' +
+                          (techOptions.find((p) => p.id === r.tech_responsible_id)?.full_name ?? '')
+                        : ''}
                     </span>
                   </div>
                 ))}
