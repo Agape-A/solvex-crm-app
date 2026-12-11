@@ -586,29 +586,78 @@ function ClientDetail({
   // sempre, resta nascosto da CSS sopra gli 860px dove non serve.
   onBack: () => void
 }) {
-  // Campi testuali: valore locale + salvataggio su blur (come nelle note
-  // della pipeline), così non si scrive ad ogni singola lettera digitata.
+  // "Modifica scheda" (richiesta di Andrea, dic 2026: "la modifica deve
+  // poter essere attivabile e salvabile, non libera così") — i campi sono
+  // di sola lettura finché non si entra esplicitamente in modifica; nulla
+  // viene scritto finché non si preme "Salva modifiche" (prima invece ogni
+  // campo si salvava da solo al volo, appena si usciva dal campo).
+  const [editing, setEditing] = useState(false)
   const [name, setName] = useState(client.name)
   const [sector, setSector] = useState(client.sector ?? '')
   const [country, setCountry] = useState(client.country)
+  const [clientType, setClientType] = useState<ClientType>(client.client_type)
   const [contactName, setContactName] = useState(client.contact_name ?? '')
   const [contactRole, setContactRole] = useState(client.contact_role ?? '')
   const [contactEmail, setContactEmail] = useState(client.contact_email ?? '')
   const [contactPhone, setContactPhone] = useState(client.contact_phone ?? '')
+  const [techResponsibleId, setTechResponsibleId] = useState(client.tech_responsible_id ?? '')
   // Riga della cronologia aperta (al più una per volta) — richiesta di
   // Andrea, ott 2026: "tutte le attività del cliente, consultabili".
   const [expandedTimelineId, setExpandedTimelineId] = useState<string | null>(null)
 
-  useEffect(() => {
+  function resetFields() {
     setName(client.name)
     setSector(client.sector ?? '')
     setCountry(client.country)
+    setClientType(client.client_type)
     setContactName(client.contact_name ?? '')
     setContactRole(client.contact_role ?? '')
     setContactEmail(client.contact_email ?? '')
     setContactPhone(client.contact_phone ?? '')
+    setTechResponsibleId(client.tech_responsible_id ?? '')
+  }
+
+  useEffect(() => {
+    resetFields()
+    setEditing(false)
     setExpandedTimelineId(null)
-  }, [client.id]) // eslint-disable-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client.id])
+
+  function handleSave() {
+    if (!name.trim()) {
+      alert('La ragione sociale non può essere vuota.')
+      return
+    }
+    if (!country.trim()) {
+      alert('Il paese non può essere vuoto.')
+      return
+    }
+    const patch: Partial<Client> = {
+      name: name.trim(),
+      client_type: clientType,
+      country: country.trim(),
+      sector: sector.trim() || null,
+      contact_name: contactName.trim() || null,
+      contact_role: contactRole.trim() || null,
+      contact_email: contactEmail.trim() || null,
+      contact_phone: contactPhone.trim() || null,
+    }
+    // Il campo "Responsabile cliente" resta un permesso a parte (solo
+    // dirigente): lo includiamo nel salvataggio solo se chi sta modificando
+    // può davvero assegnarlo, altrimenti il valore locale non è mai stato
+    // modificabile e non va toccato.
+    if (canAssignTechResponsible) {
+      patch.tech_responsible_id = techResponsibleId || null
+    }
+    onChange(patch)
+    setEditing(false)
+  }
+
+  function handleCancel() {
+    resetFields()
+    setEditing(false)
+  }
 
   const dealTotal = deals.reduce((sum, d) => sum + Number(d.value_estimate), 0)
   // "Nessun record collegato" = né trattative, né richieste, né appuntamenti
@@ -627,12 +676,11 @@ function ClientDetail({
         {CLIENT_TYPE_LABELS[client.client_type]} · {client.country}
       </div>
       <div className="client-detail-head">
-        {canWrite ? (
+        {canWrite && editing ? (
           <input
             className="client-detail-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onBlur={() => name.trim() && name !== client.name && onChange({ name: name.trim() })}
           />
         ) : (
           <h3>{client.name}</h3>
@@ -642,6 +690,25 @@ function ClientDetail({
         </button>
       </div>
 
+      {canWrite && (
+        <div className="client-detail-edit-row no-print">
+          {editing ? (
+            <>
+              <button type="button" className="btn btn-primary" onClick={handleSave}>
+                Salva modifiche
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={handleCancel}>
+                Annulla
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-ghost" onClick={() => setEditing(true)}>
+              Modifica scheda
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="field-row">
         <label className="field-label">Utente</label>
         <span>{owners.find((p) => p.id === client.owner_id)?.full_name ?? '— Non assegnato —'}</span>
@@ -649,10 +716,10 @@ function ClientDetail({
 
       <div className="field-row">
         <label className="field-label">Responsabile cliente</label>
-        {canAssignTechResponsible ? (
+        {canAssignTechResponsible && editing ? (
           <select
-            value={client.tech_responsible_id ?? ''}
-            onChange={(e) => onChange({ tech_responsible_id: e.target.value || null })}
+            value={techResponsibleId}
+            onChange={(e) => setTechResponsibleId(e.target.value)}
           >
             <option value="">— Non assegnato —</option>
             {techOptions.map((p) => (
@@ -666,14 +733,11 @@ function ClientDetail({
         )}
       </div>
 
-      {canWrite ? (
+      {canWrite && editing ? (
         <div className="field-row-2">
           <div className="field-row">
             <label className="field-label">Tipo cliente</label>
-            <select
-              value={client.client_type}
-              onChange={(e) => onChange({ client_type: e.target.value as ClientType })}
-            >
+            <select value={clientType} onChange={(e) => setClientType(e.target.value as ClientType)}>
               {(['conceria', 'distributore', 'azienda_chimica'] as ClientType[]).map((t) => (
                 <option key={t} value={t}>
                   {CLIENT_TYPE_LABELS[t]}
@@ -683,23 +747,15 @@ function ClientDetail({
           </div>
           <div className="field-row">
             <label className="field-label">Paese</label>
-            <input
-              value={country}
-              onChange={(e) => setCountry(e.target.value)}
-              onBlur={() => country.trim() && country !== client.country && onChange({ country: country.trim() })}
-            />
+            <input value={country} onChange={(e) => setCountry(e.target.value)} />
           </div>
         </div>
       ) : null}
 
-      {canWrite ? (
+      {canWrite && editing ? (
         <div className="field-row">
           <label className="field-label">Settore</label>
-          <input
-            value={sector}
-            onChange={(e) => setSector(e.target.value)}
-            onBlur={() => sector !== (client.sector ?? '') && onChange({ sector: sector.trim() || null })}
-          />
+          <input value={sector} onChange={(e) => setSector(e.target.value)} />
         </div>
       ) : (
         <p className="muted">{client.sector || '—'}</p>
@@ -708,28 +764,16 @@ function ClientDetail({
       <div className="field-row-2">
         <div className="field-row">
           <label className="field-label">Referente</label>
-          {canWrite ? (
-            <input
-              value={contactName}
-              onChange={(e) => setContactName(e.target.value)}
-              onBlur={() =>
-                contactName !== (client.contact_name ?? '') && onChange({ contact_name: contactName.trim() || null })
-              }
-            />
+          {canWrite && editing ? (
+            <input value={contactName} onChange={(e) => setContactName(e.target.value)} />
           ) : (
             <p className="muted">{client.contact_name || '—'}</p>
           )}
         </div>
         <div className="field-row">
           <label className="field-label">Mansione referente</label>
-          {canWrite ? (
-            <input
-              value={contactRole}
-              onChange={(e) => setContactRole(e.target.value)}
-              onBlur={() =>
-                contactRole !== (client.contact_role ?? '') && onChange({ contact_role: contactRole.trim() || null })
-              }
-            />
+          {canWrite && editing ? (
+            <input value={contactRole} onChange={(e) => setContactRole(e.target.value)} />
           ) : (
             <p className="muted">{client.contact_role || '—'}</p>
           )}
@@ -738,31 +782,16 @@ function ClientDetail({
       <div className="field-row-2">
         <div className="field-row">
           <label className="field-label">Email referente</label>
-          {canWrite ? (
-            <input
-              type="email"
-              value={contactEmail}
-              onChange={(e) => setContactEmail(e.target.value)}
-              onBlur={() =>
-                contactEmail !== (client.contact_email ?? '') &&
-                onChange({ contact_email: contactEmail.trim() || null })
-              }
-            />
+          {canWrite && editing ? (
+            <input type="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} />
           ) : (
             <p className="muted">{client.contact_email || '—'}</p>
           )}
         </div>
         <div className="field-row">
           <label className="field-label">Telefono referente</label>
-          {canWrite ? (
-            <input
-              value={contactPhone}
-              onChange={(e) => setContactPhone(e.target.value)}
-              onBlur={() =>
-                contactPhone !== (client.contact_phone ?? '') &&
-                onChange({ contact_phone: contactPhone.trim() || null })
-              }
-            />
+          {canWrite && editing ? (
+            <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} />
           ) : (
             <p className="muted">{client.contact_phone || '—'}</p>
           )}
