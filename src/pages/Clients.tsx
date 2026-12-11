@@ -74,10 +74,16 @@ export function Clients() {
   // da "Utente" qui sopra, pensato per dare a ogni tecnico un suo
   // portafoglio di clienti. Assegnabile/modificabile solo da dirigente/
   // amministrazione (imposto anche lato RLS con un trigger); chiunque può
-  // però filtrare la lista clienti per questo campo, qui sotto.
+  // però filtrare la lista clienti per questo campo, qui sotto. Da dic
+  // 2026 (richiesta di Andrea: "tutti i dirigenti devono avere la
+  // possibilità di essere legati ai clienti come per i tecnici") anche un
+  // dirigente può comparire tra le opzioni assegnabili, non solo il
+  // reparto tecnico — nessun vincolo da cambiare lato database: la colonna
+  // è sempre stata una FK verso profiles(id) senza restrizioni di reparto,
+  // solo CHI PUÒ assegnarla resta ristretto (trigger, invariato).
   const canAssignTechResponsible = profile?.role === 'dirigente'
   const techOptions = profiles
-    .filter((p) => p.department === 'tecnico')
+    .filter((p) => p.department === 'tecnico' || p.role === 'dirigente')
     .sort((a, b) => a.full_name.localeCompare(b.full_name))
 
   async function loadClients() {
@@ -317,7 +323,18 @@ export function Clients() {
           {selected && (
             <ClientDetail
               client={selected}
-              canWrite={canWrite}
+              canWrite={
+                canWrite ||
+                // Richiesta di Andrea, dic 2026: "devi dare la possibilità
+                // di modificare i dati dei clienti, anche del nome" — il
+                // tecnico assegnato come responsabile cliente di QUESTA
+                // scheda (non più solo chi l'ha creata) può ora modificarla,
+                // non solo vederla di sola lettura come prima (vedi anche
+                // 0067_dirigente_responsabile_e_tecnico_modifica.sql, che fa
+                // valere la stessa regola lato RLS).
+                (profile.department === 'tecnico' && selected.tech_responsible_id === profile.id)
+              }
+              canManage={canWrite}
               canSeeDeals={canSeeDeals}
               owners={ownerOptions}
               techOptions={techOptions}
@@ -525,6 +542,7 @@ function TimelineItemDetail({ item, assignees }: { item: TimelineItem; assignees
 function ClientDetail({
   client,
   canWrite,
+  canManage,
   canSeeDeals,
   owners,
   techOptions,
@@ -541,7 +559,14 @@ function ClientDetail({
   onBack,
 }: {
   client: Client
+  // "Può modificare i campi di QUESTA scheda" — commerciale/dirigente
+  // sempre, più un tecnico quando è lui il responsabile cliente assegnato
+  // (vedi il calcolo in Clients(), sopra).
   canWrite: boolean
+  // "Può eliminare/gestire la scheda" — resta SOLO commerciale/dirigente,
+  // invariato: estendere la modifica dei campi al tecnico responsabile
+  // (sopra) non tocca chi può cancellare un cliente.
+  canManage: boolean
   canSeeDeals: boolean
   owners: Profile[]
   techOptions: Profile[]
@@ -590,7 +615,7 @@ function ClientDetail({
   // risultano collegati (per id o, sui dati più vecchi, per nome) — solo
   // allora è sicuro eliminarlo.
   const linkedTotal = deals.length + requests.length + appointments.length
-  const canDelete = canWrite && !dealsLoading && linkedTotal === 0
+  const canDelete = canManage && !dealsLoading && linkedTotal === 0
   const timeline = buildTimeline(deals, requests, appointments)
 
   return (
@@ -623,7 +648,7 @@ function ClientDetail({
       </div>
 
       <div className="field-row">
-        <label className="field-label">Responsabile cliente (tecnico)</label>
+        <label className="field-label">Responsabile cliente</label>
         {canAssignTechResponsible ? (
           <select
             value={client.tech_responsible_id ?? ''}
@@ -796,7 +821,7 @@ function ClientDetail({
 
       <CommentThread refTable="clients" refId={client.id} refLabel={client.name} />
 
-      {canWrite && (
+      {canManage && (
         <div className="client-delete-row">
           {dealsLoading ? (
             <p className="muted">Verifica record collegati…</p>
@@ -873,7 +898,7 @@ function NewClientForm({
       </div>
       {canAssignTechResponsible && (
         <div className="field-row">
-          <label className="field-label">Responsabile cliente (tecnico, facoltativo)</label>
+          <label className="field-label">Responsabile cliente (facoltativo)</label>
           <select value={techResponsibleId} onChange={(e) => setTechResponsibleId(e.target.value)}>
             <option value="">— Non assegnato —</option>
             {techOptions.map((p) => (
@@ -977,7 +1002,7 @@ const FIELD_LABELS: Record<TargetField, string> = {
   contactRole: 'Mansione referente',
   contactEmail: 'Email referente',
   contactPhone: 'Telefono referente',
-  techResponsible: 'Responsabile cliente (tecnico, solo dirigente)',
+  techResponsible: 'Responsabile cliente (assegnabile solo da dirigente)',
 }
 
 interface ImportedRow {

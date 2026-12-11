@@ -197,6 +197,12 @@ database.
      ogni apertura; sistemato anche un controllo permessi su trattative e
      marketing rimasto agganciato a un vecchio nome di ruolo dopo la
      semplificazione dei ruoli, che di fatto non verificava più nulla).
+   - `supabase/migrations/0067_dirigente_responsabile_e_tecnico_modifica.sql`
+     (due richieste di Andrea: un dirigente può ora comparire tra le
+     opzioni assegnabili come "Responsabile cliente", non solo il reparto
+     tecnico; e il tecnico assegnato come responsabile di una scheda
+     cliente può ora modificarla — nome compreso — invece di restare di
+     sola lettura anche sui propri clienti).
    Se non li hai già eseguiti con `supabase db push` o incollandoli a mano.
 2. Supabase → **Edge Functions** → **Deploy a new function** → **Via
    Editor** → nome esatto `manage-users`.
